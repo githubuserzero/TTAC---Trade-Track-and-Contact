@@ -312,6 +312,44 @@ local ui_snapshot = {
     best_filter             = -1,
 }
 
+local ui_handles = {}
+local ui_needs_rebuild = true
+local last_rendered_view = nil
+local last_rendered_settings_sub = nil
+local last_contacts_signature = ""
+local last_log_signature = ""
+local last_overview_pressure_fill_w = -1
+
+local function reset_ui_handles()
+    ui_handles = {}
+end
+
+local function remember_ui_handle(id, handle)
+    if id == nil or handle == nil then
+        return handle
+    end
+    ui_handles[id] = handle
+    return handle
+end
+
+local function set_ui_props(id, props)
+    local handle = ui_handles[id]
+    if handle ~= nil and props ~= nil then
+        handle:set_props(props)
+    end
+end
+
+local function set_ui_style(id, style)
+    local handle = ui_handles[id]
+    if handle ~= nil and style ~= nil then
+        handle:set_style(style)
+    end
+end
+
+local function mark_ui_dirty()
+    ui_needs_rebuild = true
+end
+
 -- ==================== COLOR PALETTE ====================
 local C = {
     bg           = "#0B1020",
@@ -1712,7 +1750,7 @@ function render_button(id, x, y, w, h, text, color, on_click, visible, use_gradi
         button_style.gradient_dir = "vertical"
     end
 
-    s:element({
+    remember_ui_handle(id, s:element({
         id = id,
         type = "button",
         rect = { unit = "px", x = x, y = y, w = w, h = h },
@@ -1723,6 +1761,7 @@ function render_button(id, x, y, w, h, text, color, on_click, visible, use_gradi
             if not ok then
                 report_runtime_error("click:" .. tostring(id), err)
             end
+            mark_ui_dirty()
             if type(dish_render) == "function" then
                 local ok_render, err_render = pcall(dish_render)
                 if not ok_render then
@@ -1730,40 +1769,40 @@ function render_button(id, x, y, w, h, text, color, on_click, visible, use_gradi
                 end
             end
         end,
-    })
+    }))
 end
 
 function render_panel(x, y, w, h, title, title_align)
-    s:element({
+    remember_ui_handle("panel_bg_" .. tostring(title), s:element({
         id = "panel_bg_" .. tostring(title),
         type = "panel",
         rect = { unit = "px", x = x, y = y, w = w, h = h },
         style = { bg = C.panel }
-    })
-    s:element({
+    }))
+    remember_ui_handle("panel_title_" .. tostring(title), s:element({
         id = "panel_title_" .. tostring(title),
         type = "label",
         rect = { unit = "px", x = x + 10, y = y + 6, w = w - 20, h = 16 },
         props = { text = title },
         style = { font_size = 11, color = C.accent, align = title_align or "left" }
-    })
+    }))
 end
 
 function render_label_value(x, y, label, value, value_color)
-    s:element({
+    remember_ui_handle("lbl_" .. tostring(label), s:element({
         id = "lbl_" .. tostring(label),
         type = "label",
         rect = { unit = "px", x = x, y = y, w = 110, h = 14 },
         props = { text = label },
         style = { font_size = 8, color = C.muted, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("val_" .. tostring(label), s:element({
         id = "val_" .. tostring(label),
         type = "label",
         rect = { unit = "px", x = x + 112, y = y, w = 90, h = 14 },
         props = { text = value },
         style = { font_size = 8, color = value_color or C.text, align = "right" }
-    })
+    }))
 end
 
 -- ==================== VIEW NAVIGATION ====================
@@ -1966,40 +2005,40 @@ end
 
 -- ==================== UI RENDER SECTIONS ====================
 function render_header()
-    s:element({
+    remember_ui_handle("hdr_panel", s:element({
         id = "hdr_panel",
         type = "panel",
         rect = { unit = "px", x = 8, y = 8, w = W - 16, h = 44 },
         style = { bg = C.header }
-    })
-    s:element({
+    }))
+    remember_ui_handle("hdr_title", s:element({
         id = "hdr_title",
         type = "label",
         rect = { unit = "px", x = 18, y = 16, w = 350, h = 18 },
          props = { text = "TTAC - Trade, Track and Contact" },
         style = { font_size = 15, color = C.accent, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("hdr_subtitle", s:element({
         id = "hdr_subtitle",
         type = "label",
         rect = { unit = "px", x = 18, y = 33, w = 240, h = 12 },
         props = { text = "Search  /  Triangulate  /  Interrogate" },
         style = { font_size = 7, color = C.dim, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("hdr_state_label", s:element({
         id = "hdr_state_label",
         type = "label",
         rect = { unit = "px", x = W - 120, y = 10, w = 60, h = 14 },
         props = { text = "State" },
         style = { font_size = 8, color = C.muted, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("hdr_state_value", s:element({
         id = "hdr_state_value",
         type = "label",
         rect = { unit = "px", x = W - 120, y = 20, w = 100, h = 18 },
         props = { text = status_text },
         style = { font_size = 13, color = status_color(status_text), align = "left" }
-    })
+    }))
 end
 
 function render_tabs()
@@ -2155,20 +2194,20 @@ function overview_render_regulator_panel(layout, metrics)
     update_medium_control_visibility()
 
     render_panel(8, layout.y, W - 16, layout.h, "Gas/Liquid In/Out", "center")
-    s:element({
+    remember_ui_handle("overview_pressure_label", s:element({
         id = "overview_pressure_label",
         type = "label",
         rect = { unit = "px", x = 18, y = layout.y + 42, w = 170, h = 12 },
         props = { text = "Pressure" },
         style = { font_size = 9, color = C.muted, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("overview_pressure_value", s:element({
         id = "overview_pressure_value",
         type = "label",
         rect = { unit = "px", x = W - 170, y = layout.y + 42, w = 150, h = 12 },
         props = { text = fmt(metrics.pressure_progress_pct, 0) .. "%  " .. fmt(metrics.pressure_current, 1) .. "/" .. fmt(metrics.pressure_target, 1) .. " kPa" },
         style = { font_size = 9, color = C.text, align = "right" }
-    })
+    }))
     render_button("overview_gas_in_toggle", metrics.io_start_x, layout.y + 26, metrics.io_btn_w, 12,
         "Gas In " .. (metrics.gas_in_on and "ON" or "OFF"),
         metrics.gas_in_on and "#2e6f47" or C.button,
@@ -2193,39 +2232,39 @@ function overview_render_regulator_panel(layout, metrics)
         function() request_toggle_io_device("Liquid Output", MEM_PREFAB_LIQUID_OUTPUT, MEM_NAMEHASH_LIQUID_OUTPUT) end,
         nil,
         true)
-    s:element({
+    remember_ui_handle("overview_pressure_bar_bg", s:element({
         id = "overview_pressure_bar_bg",
         type = "panel",
         rect = { unit = "px", x = 18, y = layout.y + 54, w = metrics.pressure_bar_w, h = 10 },
         style = { bg = C.header }
-    })
-    s:element({
+    }))
+    remember_ui_handle("overview_pressure_bar_fill", s:element({
         id = "overview_pressure_bar_fill",
         type = "panel",
         rect = { unit = "px", x = 18, y = layout.y + 54, w = metrics.pressure_fill_w, h = 10 },
         style = { bg = metrics.pressure_progress_pct >= 90 and C.green or (metrics.pressure_progress_pct >= 50 and C.yellow or C.red) }
-    })
-    s:element({
+    }))
+    remember_ui_handle("overview_gas_controls_label", s:element({
         id = "overview_gas_controls_label",
         type = "label",
         rect = { unit = "px", x = 18, y = layout.y + 70, w = 120, h = 10 },
         props = { text = "Gas Controls" },
         style = { font_size = 8, color = medium_group_label_color("Gas"), align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("overview_gas_total_moles_label", s:element({
         id = "overview_gas_total_moles_label",
         type = "label",
         rect = { unit = "px", x = 310, y = layout.y + 68, w = 116, h = 10 },
         props = { text = "TotalMoles " .. fmt(metrics.total_moles, 1) .. " mol" },
         style = { font_size = 8, color = C.muted, align = "right" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("overview_liquid_controls_label", s:element({
         id = "overview_liquid_controls_label",
         type = "label",
         rect = { unit = "px", x = 235, y = layout.y + 70, w = 120, h = 10 },
         props = { text = "Liquid Controls" },
         style = { font_size = 8, color = medium_group_label_color("Liquid"), align = "left" }
-    })
+    }))
 
     local gas_visible_index = 0
     for index, label in ipairs(OVERVIEW_GAS_BUTTONS) do
@@ -2270,13 +2309,13 @@ end
 
 function contacts_render_manual_section()
     render_panel(8, 84, W - 16, 240)
-    s:element({
+    remember_ui_handle("manual_title", s:element({
         id = "manual_title",
         type = "label",
         rect = { unit = "px", x = 18, y = 84, w = W - 120, h = 12 },
         props = { text = "Manual Interrogate Target (press a trader button):" },
         style = { font_size = 8, color = C.accent, align = "left" }
-    })
+    }))
 
     local btn_w = 66
     local btn_h = 10
@@ -2308,13 +2347,13 @@ function contacts_render_manual_section()
         )
     end
 
-    s:element({
+    remember_ui_handle("manual_current", s:element({
         id = "manual_current",
         type = "label",
         rect = { unit = "px", x = 18, y = 140, w = W - 120, h = 12 },
         props = { text = "Current target: " .. manual_target_label },
         style = { font_size = 8, color = C.muted, align = "left" }
-    })
+    }))
 end
 
 function contacts_render_table_header(layout)
@@ -2384,101 +2423,104 @@ function contacts_render_table_header(layout)
 end
 
 function contacts_render_rows(contacts, layout)
-    if #contacts == 0 then
-        s:element({
-            id = "contacts_empty",
-            type = "label",
-            rect = { unit = "px", x = 18, y = 168, w = W - 36, h = 16 },
-            props = { text = "No saved contacts in chip memory." },
-            style = { font_size = 9, color = C.dim, align = "left" }
-        })
-        return
-    end
-
     for row = 1, CONTACTS_PER_PAGE do
         local index = contacts_scroll_index + row - 1
         local contact = contacts[index]
-        if contact then
-            local slot = contact.slot
-            local y = 170 + ((row - 1) * 12)
-            local row_color = index % 2 == 0 and C.text or C.blue
-            s:element({
-                id = "contacts_row_slot_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_slot, y = y, w = 36, h = 12 },
-                props = { text = "#" .. tostring(slot) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_sig_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_sig, y = y, w = 56, h = 12 },
-                props = { text = tostring(contact.signal_id) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_id_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_id, y = y, w = 57, h = 12 },
-                props = { text = tostring(contact.contact_type_id) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_type_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_type, y = y, w = 118, h = 12 },
-                props = { text = contacts_compact_type_for_table(contact.contact_type_id) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_prog_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_prog, y = y, w = 34, h = 12 },
-                props = { text = fmt(contact.progress, 2) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_minw_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_minw, y = y, w = 34, h = 12 },
-                props = { text = fmt_int(contact.minimum_watts) },
-                style = { font_size = 8, color = row_color, align = "center" }
-            })
-            s:element({
-                id = "contacts_row_h_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_h, y = y, w = 34, h = 12 },
-                props = { text = fmt(contact.horizontal, 1) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            s:element({
-                id = "contacts_row_v_" .. tostring(slot),
-                type = "label",
-                rect = { unit = "px", x = layout.col_v, y = y, w = 34, h = 12 },
-                props = { text = fmt(contact.vertical, 1) },
-                style = { font_size = 8, color = row_color, align = "left" }
-            })
-            render_button("clr_" .. tostring(slot), W - 90, y + 1, 24, 10, "Clr", C.button_danger, function()
+        local y = 170 + ((row - 1) * 12)
+        local row_color = index % 2 == 0 and C.text or C.blue
+        local slot = contact and contact.slot or -1
+
+        remember_ui_handle("contacts_row_slot_" .. tostring(row), s:element({
+            id = "contacts_row_slot_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_slot, y = y, w = 36, h = 12 },
+            props = { text = contact and ("#" .. tostring(slot)) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_sig_" .. tostring(row), s:element({
+            id = "contacts_row_sig_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_sig, y = y, w = 56, h = 12 },
+            props = { text = contact and tostring(contact.signal_id) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_id_" .. tostring(row), s:element({
+            id = "contacts_row_id_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_id, y = y, w = 57, h = 12 },
+            props = { text = contact and tostring(contact.contact_type_id) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_type_" .. tostring(row), s:element({
+            id = "contacts_row_type_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_type, y = y, w = 118, h = 12 },
+            props = { text = contact and contacts_compact_type_for_table(contact.contact_type_id) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_prog_" .. tostring(row), s:element({
+            id = "contacts_row_prog_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_prog, y = y, w = 34, h = 12 },
+            props = { text = contact and fmt(contact.progress, 2) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_minw_" .. tostring(row), s:element({
+            id = "contacts_row_minw_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_minw, y = y, w = 34, h = 12 },
+            props = { text = contact and fmt_int(contact.minimum_watts) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "center" }
+        }))
+        remember_ui_handle("contacts_row_h_" .. tostring(row), s:element({
+            id = "contacts_row_h_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_h, y = y, w = 34, h = 12 },
+            props = { text = contact and fmt(contact.horizontal, 1) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+        remember_ui_handle("contacts_row_v_" .. tostring(row), s:element({
+            id = "contacts_row_v_" .. tostring(row),
+            type = "label",
+            rect = { unit = "px", x = layout.col_v, y = y, w = 34, h = 12 },
+            props = { text = contact and fmt(contact.vertical, 1) or "", visible = contact and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
+
+        render_button("contacts_row_clr_" .. tostring(row), W - 90, y + 1, 24, 10, "Clr", C.button_danger, function()
+            if slot >= 0 then
                 clear_slot_index = slot
-            end)
-            render_button("go_" .. tostring(slot), W - 64, y + 1, 24, 10, "Go", C.button_active, function()
+            end
+        end, contact ~= nil)
+        render_button("contacts_row_go_" .. tostring(row), W - 64, y + 1, 24, 10, "Go", C.button_active, function()
+            if slot >= 0 then
                 track_slot_index = slot
-            end)
-            render_button("sel_" .. tostring(slot), W - 38, y + 1, 24, 10, "Sel", C.button, function()
+            end
+        end, contact ~= nil)
+        render_button("contacts_row_sel_" .. tostring(row), W - 38, y + 1, 24, 10, "Sel", C.button, function()
+            if slot >= 0 then
                 request_select_contact(slot)
-            end)
-        end
+            end
+        end, contact ~= nil)
     end
+
+    remember_ui_handle("contacts_empty", s:element({
+        id = "contacts_empty",
+        type = "label",
+        rect = { unit = "px", x = 18, y = 168, w = W - 36, h = 16 },
+        props = { text = "No saved contacts in chip memory.", visible = #contacts == 0 and "true" or "false" },
+        style = { font_size = 9, color = C.dim, align = "left" }
+    }))
 end
 
 function contacts_render_footer(contacts)
-    s:element({
+    remember_ui_handle("contacts_footer", s:element({
         id = "contacts_footer",
         type = "label",
         rect = { unit = "px", x = 18, y = 305, w = 200, h = 12 },
         props = { text = "Showing " .. contacts_scroll_index .. "-" .. math.min(#contacts, contacts_scroll_index + CONTACTS_PER_PAGE - 1) .. " of " .. #contacts },
         style = { font_size = 8, color = C.dim, align = "left" }
-    })
+    }))
     render_button("btn_up",   W - 112, 300, 48, 18, "Up",   C.button, scroll_contacts_up)
     render_button("btn_down", W -  60, 300, 48, 18, "Down", C.button, scroll_contacts_down)
 end
@@ -2496,33 +2538,33 @@ function contacts_render_selected_panel()
 
     render_panel(8, selected_panel_y, W - 16, selected_panel_h, "Selected Contact")
     if selected_valid then
-        s:element({
+        remember_ui_handle("selected_contact_info_1", s:element({
             id = "selected_contact_info_1",
             type = "label",
             rect = { unit = "px", x = 18, y = selected_panel_y + 25, w = W - 156, h = 12 },
             props = { text = ellipsize("Slot #" .. tostring(selected_contact_slot) .. "  Signal " .. tostring(selected.signal_id) .. "  " .. contact_type_label(selected.contact_type_id), 60) },
             style = { font_size = 8, color = C.text, align = "left" }
-        })
+        }))
         for i, line in ipairs(ship_lines) do
-            s:element({
+            remember_ui_handle("selected_contact_info_2_" .. tostring(i), s:element({
                 id = "selected_contact_info_2_" .. tostring(i),
                 type = "label",
                 rect = { unit = "px", x = 18, y = selected_panel_y + 37 + ((i - 1) * 10), w = W - 156, h = 10 },
                 props = { text = line },
                 style = { font_size = 7, color = C.dim, align = "left" }
-            })
+            }))
         end
         render_button("selected_interrogate", W - 146, selected_panel_y + 5, 132, 26, "Interrogate Selected", C.button_active, request_interrogate_selected)
         return
     end
 
-    s:element({
+    remember_ui_handle("selected_contact_empty", s:element({
         id = "selected_contact_empty",
         type = "label",
         rect = { unit = "px", x = 18, y = selected_panel_y + 32, w = W - 36, h = 14 },
         props = { text = "No contact selected. Press Sel in the contacts table." },
         style = { font_size = 8, color = C.dim, align = "left" }
-    })
+    }))
 end
 
 -- Contacts Tab
@@ -2548,41 +2590,37 @@ function render_log()
 
     render_panel(8, 84, W - 16, 350, "Event Log")
 
-    if total == 0 then
-        s:element({
-            id = "log_empty",
+    remember_ui_handle("log_empty", s:element({
+        id = "log_empty",
+        type = "label",
+        rect = { unit = "px", x = 18, y = 138, w = W - 36, h = 16 },
+        props = { text = "No events logged yet.", visible = total == 0 and "true" or "false" },
+        style = { font_size = 9, color = C.dim, align = "left" }
+    }))
+
+    for row = 1, LOG_VIEW_ROWS do
+        local idx   = total - (log_scroll_index + row - 2)
+        local entry = event_log[idx]
+        local y         = 108 + ((row - 1) * 12)
+        local row_color = idx % 2 == 0 and C.text or C.muted
+        remember_ui_handle("log_row_" .. tostring(row), s:element({
+            id = "log_row_" .. tostring(row),
             type = "label",
-            rect = { unit = "px", x = 18, y = 138, w = W - 36, h = 16 },
-            props = { text = "No events logged yet." },
-            style = { font_size = 9, color = C.dim, align = "left" }
-        })
-    else
-        for row = 1, LOG_VIEW_ROWS do
-            local idx   = total - (log_scroll_index + row - 2)
-            local entry = event_log[idx]
-            if entry then
-                local y         = 108 + ((row - 1) * 12)
-                local row_color = idx % 2 == 0 and C.text or C.muted
-                s:element({
-                    id = "log_row_" .. tostring(idx),
-                    type = "label",
-                    rect = { unit = "px", x = 18, y = y, w = W - 36, h = 12 },
-                    props = { text = entry },
-                    style = { font_size = 8, color = row_color, align = "left" }
-                })
-            end
-        end
+            rect = { unit = "px", x = 18, y = y, w = W - 36, h = 12 },
+            props = { text = entry or "", visible = entry and "true" or "false" },
+            style = { font_size = 8, color = row_color, align = "left" }
+        }))
     end
 
     local newest_index = total > 0 and total - (log_scroll_index - 1) or 0
     local oldest_index = math.max(1, total - (log_scroll_index + LOG_VIEW_ROWS - 2))
-    s:element({
+    remember_ui_handle("log_footer", s:element({
         id = "log_footer",
         type = "label",
         rect = { unit = "px", x = 18, y = 415, w = 200, h = 12 },
         props = { text = total > 0 and ("Showing latest " .. newest_index .. "-" .. oldest_index .. " of " .. total) or "Showing 0 of 0" },
         style = { font_size = 8, color = C.dim, align = "left" }
-    })
+    }))
     render_button("log_up",   W - 112, 415, 48, 16, "Up",   C.button, scroll_log_up)
     render_button("log_down", W -  60, 415, 48, 16, "Down", C.button, scroll_log_down)
 end
@@ -2664,13 +2702,15 @@ function settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, id_
         },
         on_toggle = function()
             settings_dropdown_open[state_key] = settings_dropdown_open[state_key] == "true" and "false" or "true"
-            dish_render()
+            mark_ui_dirty()
+            dish_render(true)
         end,
         on_change = function(option_index)
             settings_dropdown_selected[state_key] = tonumber(option_index) or 0
             settings_write_selected_device(settings_dropdown_selected[state_key], candidates, mem_prefab, mem_namehash)
             settings_dropdown_open[state_key] = "false"
-            dish_render()
+            mark_ui_dirty()
+            dish_render(true)
         end,
     })
     return row_y + row_h + 2
@@ -2733,7 +2773,8 @@ function settings_render_global_tab(panel_x, panel_w, row_y, row_h, gas_pressure
             apply_regulator_setpoints_if_needed(true)
             set_banner("Gas pressure set to " .. tostring(clamped_value) .. " kPa")
             log_action("Gas pressure setting updated to " .. tostring(clamped_value) .. " kPa")
-            dish_render()
+            mark_ui_dirty()
+            dish_render(true)
         end
     })
     row_y = row_y + row_h + 8
@@ -2764,7 +2805,8 @@ function settings_render_global_tab(panel_x, panel_w, row_y, row_h, gas_pressure
             apply_regulator_setpoints_if_needed(true)
             set_banner("Volume regulator set to " .. tostring(clamped_value) .. "%")
             log_action("Volume regulator setting updated to " .. tostring(clamped_value) .. "%")
-            dish_render()
+            mark_ui_dirty()
+            dish_render(true)
         end
     })
     return row_y
@@ -2797,7 +2839,8 @@ function render_settings()
             style = { bg = active and C.button_active or C.button, text = active and "#FFFFFF" or C.muted, font_size = 7 },
             on_click = function()
                 show_settings_sub(tab.key)
-                dish_render()
+                mark_ui_dirty()
+                dish_render(true)
             end,
         })
     end
@@ -2847,54 +2890,306 @@ end
 
 function render_footer()
     local clock = util.clock_time()
-    s:element({
+    remember_ui_handle("footer_panel", s:element({
         id = "footer_panel",
         type = "panel",
         rect = { unit = "px", x = 0, y = H - 20, w = W, h = 20 },
         style = { bg = "#1A1A2E" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("footer_left", s:element({
         id = "footer_left",
         type = "label",
         rect = { unit = "px", x = 8, y = H - 17, w = 280, h = 14 },
         props = { text = banner_message },
         style = { font_size = 8, color = C.muted, align = "left" }
-    })
-    s:element({
+    }))
+    remember_ui_handle("footer_right", s:element({
         id = "footer_right",
         type = "label",
         rect = { unit = "px", x = W - 170, y = H - 17, w = 165, h = 14 },
         props = { text = "Time: " .. clock .. " / Tick: " .. tostring(elapsed) },
         style = { font_size = 8, color = C.muted, align = "right" }
+    }))
+end
+
+local function contacts_render_signature()
+    local contacts = list_saved_contacts()
+    local max_start = math.max(1, (#contacts - CONTACTS_PER_PAGE) + 1)
+    local start_index = clamp(contacts_scroll_index, 1, max_start)
+    local selected = selected_contact_slot >= 0 and load_contact(selected_contact_slot) or nil
+    local selected_valid = selected and selected.signal_id ~= 0 and selected.signal_id ~= -1
+    local ship_lines_count = selected_valid and #wrap_ship_names(selected.contact_type_id, 76) or 0
+    local sig = {
+        tostring(#contacts),
+        tostring(start_index),
+        tostring(selected_contact_slot),
+        tostring(manual_target_label),
+        tostring(active_track_slot),
+        tostring(ship_lines_count),
+    }
+    local limit = math.min(CONTACTS_PER_PAGE, (#contacts - start_index) + 1)
+    for row = 1, limit do
+        local c = contacts[start_index + row - 1]
+        if c ~= nil then
+            sig[#sig + 1] = tostring(c.slot)
+        end
+    end
+    return table.concat(sig, "|")
+end
+
+local function log_render_signature()
+    return "stable"
+end
+
+local function update_header_ui()
+    set_ui_props("hdr_state_value", { text = status_text })
+    set_ui_style("hdr_state_value", { font_size = 13, color = status_color(status_text), align = "left" })
+end
+
+local function update_footer_ui()
+    local clock = util.clock_time()
+    set_ui_props("footer_left", { text = banner_message })
+    set_ui_props("footer_right", { text = "Time: " .. clock .. " / Tick: " .. tostring(elapsed) })
+end
+
+local function set_overview_adjust_pair_state(id_prefix, label, group_name)
+    local minus_color, plus_color = medium_button_colors(group_name, label)
+    set_ui_props(id_prefix .. "_minus", { text = label .. "-", visible = medium_button_is_visible(group_name, label, "minus") and "true" or "false" })
+    set_ui_style(id_prefix .. "_minus", { bg = minus_color, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+    set_ui_props(id_prefix .. "_plus", { text = label .. "+", visible = medium_button_is_visible(group_name, label, "plus") and "true" or "false" })
+    set_ui_style(id_prefix .. "_plus", { bg = plus_color, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+end
+
+local function update_overview_ui()
+    local signal_strength = ui_snapshot.signal_strength
+    local metrics = overview_collect_metrics()
+
+    if metrics.pressure_fill_w ~= last_overview_pressure_fill_w then
+        mark_ui_dirty()
+        return
+    end
+
+    update_medium_control_visibility()
+
+    set_ui_props("val_Idle", { text = ui_snapshot.idle ~= 0 and "Yes" or "No" })
+    set_ui_style("val_Idle", { font_size = 8, color = ui_snapshot.idle ~= 0 and C.green or C.yellow, align = "right" })
+    set_ui_props("val_Power", { text = fmt_int(ui_snapshot.power) .. " W" })
+    set_ui_props("val_Horizontal", { text = fmt(ui_snapshot.horizontal, 1) .. " deg" })
+    set_ui_props("val_Vertical", { text = fmt(ui_snapshot.vertical, 1) .. " deg" })
+
+    set_ui_props("val_Slot", { text = ui_snapshot.slot_index >= 0 and tostring(ui_snapshot.slot_index) or "--" })
+    set_ui_props("val_Signal ID", { text = ui_snapshot.signal_id >= 0 and tostring(ui_snapshot.signal_id) or "None" })
+    set_ui_style("val_Signal ID", { font_size = 8, color = ui_snapshot.signal_id >= 0 and C.green or C.dim, align = "right" })
+    set_ui_props("val_Type", { text = contact_type_label(ui_snapshot.contact_type_id) })
+    set_ui_props("val_Progress", { text = fmt(math.abs(ui_snapshot.interrogation_progress), 2) })
+
+    set_ui_props("val_Signal Strength", { text = fmt(signal_strength, 2) })
+    set_ui_style("val_Signal Strength", { font_size = 8, color = signal_strength >= 2 and C.green or (signal_strength >= 0 and C.yellow or C.dim), align = "right" })
+    set_ui_props("val_Min Watts", { text = fmt_int(ui_snapshot.minimum_watts) })
+    set_ui_props("val_Watt to Reach", { text = fmt_int(ui_snapshot.watts_reaching) })
+    set_ui_props("val_Samples", { text = tostring(#samples) })
+    set_ui_style("val_Samples", { font_size = 8, color = #samples >= 3 and C.green or C.cyan, align = "right" })
+
+    set_ui_props("val_Filter", { text = tostring(ui_snapshot.best_filter) })
+    set_ui_props("val_Sweep Vert", { text = fmt(sweep_vertical, 1) .. " deg" })
+    set_ui_props("val_Last Sweep H", { text = fmt(last_sweep_horizontal, 1) .. " deg" })
+    set_ui_props("val_Tick", { text = tostring(tick_count) })
+
+    set_ui_props("overview_pressure_value", { text = fmt(metrics.pressure_progress_pct, 0) .. "%  " .. fmt(metrics.pressure_current, 1) .. "/" .. fmt(metrics.pressure_target, 1) .. " kPa" })
+    set_ui_style("overview_pressure_bar_fill", { bg = metrics.pressure_progress_pct >= 90 and C.green or (metrics.pressure_progress_pct >= 50 and C.yellow or C.red) })
+    set_ui_props("overview_gas_total_moles_label", { text = "TotalMoles " .. fmt(metrics.total_moles, 1) .. " mol" })
+    set_ui_style("overview_gas_controls_label", { font_size = 8, color = medium_group_label_color("Gas"), align = "left" })
+    set_ui_style("overview_liquid_controls_label", { font_size = 8, color = medium_group_label_color("Liquid"), align = "left" })
+
+    set_ui_props("overview_gas_in_toggle", { text = "Gas In " .. (metrics.gas_in_on and "ON" or "OFF"), visible = "true" })
+    set_ui_style("overview_gas_in_toggle", { bg = metrics.gas_in_on and "#2e6f47" or C.button, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+    set_ui_props("overview_gas_out_toggle", { text = "Gas Out " .. (metrics.gas_out_on and "ON" or "OFF"), visible = "true" })
+    set_ui_style("overview_gas_out_toggle", { bg = metrics.gas_out_on and "#2e6f47" or C.button, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+    set_ui_props("overview_liquid_in_toggle", { text = "Liq In " .. (metrics.liquid_in_on and "ON" or "OFF"), visible = "true" })
+    set_ui_style("overview_liquid_in_toggle", { bg = metrics.liquid_in_on and "#2e6f47" or C.button, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+    set_ui_props("overview_liquid_out_toggle", { text = "Liq Out " .. (metrics.liquid_out_on and "ON" or "OFF"), visible = "true" })
+    set_ui_style("overview_liquid_out_toggle", { bg = metrics.liquid_out_on and "#2e6f47" or C.button, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
+
+    for index, label in ipairs(OVERVIEW_GAS_BUTTONS) do
+        if medium_key_from_label(label) ~= "vol" then
+            set_overview_adjust_pair_state("overview_gas_" .. tostring(index), label, "Gas")
+        end
+    end
+    for index, label in ipairs(OVERVIEW_LIQUID_BUTTONS) do
+        if medium_key_from_label(label) ~= "vol" then
+            set_overview_adjust_pair_state("overview_liquid_" .. tostring(index), label, "Liquid")
+        end
+    end
+
+end
+
+local function update_contacts_ui()
+    local contacts = list_saved_contacts()
+    local max_start = math.max(1, (#contacts - CONTACTS_PER_PAGE) + 1)
+    contacts_scroll_index = clamp(contacts_scroll_index, 1, max_start)
+    local layout = contacts_table_layout()
+
+    set_ui_props("manual_current", { text = "Current target: " .. manual_target_label })
+
+    for idx, trader in ipairs(TRADER_TYPES) do
+        local trader_selected = false
+        for _, trader_id in ipairs(get_trader_type_ids(trader)) do
+            if list_has_value(manual_target_type_ids, trader_id) then
+                trader_selected = true
+                break
+            end
+        end
+        set_ui_style("btn_trader_" .. tostring(idx), {
+            bg = trader_selected and C.button_active or C.button,
+            text = "#FFFFFF",
+            font_size = 8,
+            gradient = "#222020",
+            gradient_dir = "vertical",
+        })
+    end
+
+    for row = 1, CONTACTS_PER_PAGE do
+        local index = contacts_scroll_index + row - 1
+        local contact = contacts[index]
+        local row_color = index % 2 == 0 and C.text or C.blue
+        local has_contact = contact ~= nil
+
+        set_ui_props("contacts_row_slot_" .. tostring(row), { text = has_contact and ("#" .. tostring(contact.slot)) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_slot_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_sig_" .. tostring(row), { text = has_contact and tostring(contact.signal_id) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_sig_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_id_" .. tostring(row), { text = has_contact and tostring(contact.contact_type_id) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_id_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_type_" .. tostring(row), { text = has_contact and contacts_compact_type_for_table(contact.contact_type_id) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_type_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_prog_" .. tostring(row), { text = has_contact and fmt(contact.progress, 2) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_prog_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_minw_" .. tostring(row), { text = has_contact and fmt_int(contact.minimum_watts) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_minw_" .. tostring(row), { font_size = 8, color = row_color, align = "center" })
+        set_ui_props("contacts_row_h_" .. tostring(row), { text = has_contact and fmt(contact.horizontal, 1) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_h_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+        set_ui_props("contacts_row_v_" .. tostring(row), { text = has_contact and fmt(contact.vertical, 1) or "", visible = has_contact and "true" or "false" })
+        set_ui_style("contacts_row_v_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+
+        set_ui_props("contacts_row_clr_" .. tostring(row), { visible = has_contact and "true" or "false" })
+        set_ui_props("contacts_row_go_" .. tostring(row), { visible = has_contact and "true" or "false" })
+        set_ui_props("contacts_row_sel_" .. tostring(row), { visible = has_contact and "true" or "false" })
+    end
+
+    set_ui_props("contacts_empty", { visible = #contacts == 0 and "true" or "false" })
+    set_ui_props("contacts_footer", {
+        text = "Showing " .. contacts_scroll_index .. "-" .. math.min(#contacts, contacts_scroll_index + CONTACTS_PER_PAGE - 1) .. " of " .. #contacts
+    })
+
+    local selected = selected_contact_slot >= 0 and load_contact(selected_contact_slot) or nil
+    local selected_valid = selected and selected.signal_id ~= 0 and selected.signal_id ~= -1
+    local ship_lines = selected_valid and wrap_ship_names(selected.contact_type_id, 76) or {}
+
+    set_ui_props("selected_interrogate", { visible = selected_valid and "true" or "false" })
+    set_ui_props("selected_contact_empty", { visible = selected_valid and "false" or "true" })
+    if selected_valid then
+        set_ui_props("selected_contact_info_1", {
+            text = ellipsize("Slot #" .. tostring(selected_contact_slot) .. "  Signal " .. tostring(selected.signal_id) .. "  " .. contact_type_label(selected.contact_type_id), 60),
+            visible = "true",
+        })
+        for i = 1, #ship_lines do
+            set_ui_props("selected_contact_info_2_" .. tostring(i), { text = ship_lines[i], visible = "true" })
+        end
+    else
+        set_ui_props("selected_contact_info_1", { visible = "false" })
+    end
+end
+
+local function update_log_ui()
+    local total = #event_log
+    local max_start = math.max(1, (total - LOG_VIEW_ROWS) + 1)
+    log_scroll_index = clamp(log_scroll_index, 1, math.max(1, max_start))
+
+    set_ui_props("log_empty", { visible = total == 0 and "true" or "false" })
+
+    for row = 1, LOG_VIEW_ROWS do
+        local idx = total - (log_scroll_index + row - 2)
+        local entry = event_log[idx]
+        local row_color = idx % 2 == 0 and C.text or C.muted
+        set_ui_props("log_row_" .. tostring(row), { text = entry or "", visible = entry and "true" or "false" })
+        set_ui_style("log_row_" .. tostring(row), { font_size = 8, color = row_color, align = "left" })
+    end
+
+    local newest_index = total > 0 and total - (log_scroll_index - 1) or 0
+    local oldest_index = math.max(1, total - (log_scroll_index + LOG_VIEW_ROWS - 2))
+    set_ui_props("log_footer", {
+        text = total > 0 and ("Showing latest " .. newest_index .. "-" .. oldest_index .. " of " .. total) or "Showing 0 of 0"
     })
 end
 
 -- ==================== MAIN RENDER FUNCTION ====================
-dish_render = function()
+dish_render = function(force_rebuild)
     refresh_snapshot()
-    s:clear()
 
-    s:element({
-        id = "background",
-        type = "panel",
-        rect = { unit = "px", x = 0, y = 0, w = W, h = H },
-        style = { bg = C.bg }
-    })
-
-    render_header()
-    render_tabs()
-
-    if view == "contacts" then
-        render_contacts()
-    elseif view == "log" then
-        render_log()
-    elseif view == "settings" then
-        render_settings()
-    else
-        render_overview()
+    local needs_rebuild = force_rebuild == true or ui_needs_rebuild or last_rendered_view ~= view
+    if not needs_rebuild and view == "settings" and last_rendered_settings_sub ~= settings_sub then
+        needs_rebuild = true
+    end
+    if not needs_rebuild and view == "contacts" then
+        local signature = contacts_render_signature()
+        needs_rebuild = signature ~= last_contacts_signature
+    elseif not needs_rebuild and view == "log" then
+        local signature = log_render_signature()
+        needs_rebuild = signature ~= last_log_signature
+    elseif not needs_rebuild and view == "overview" then
+        local metrics = overview_collect_metrics()
+        needs_rebuild = metrics.pressure_fill_w ~= last_overview_pressure_fill_w
     end
 
-    render_footer()
+    if needs_rebuild then
+        reset_ui_handles()
+        s:clear()
+
+        remember_ui_handle("background", s:element({
+            id = "background",
+            type = "panel",
+            rect = { unit = "px", x = 0, y = 0, w = W, h = H },
+            style = { bg = C.bg }
+        }))
+
+        render_header()
+        render_tabs()
+
+        if view == "contacts" then
+            render_contacts()
+        elseif view == "log" then
+            render_log()
+        elseif view == "settings" then
+            render_settings()
+        else
+            render_overview()
+        end
+
+        render_footer()
+        ss.ui.activate("main")
+        s:commit()
+
+        last_rendered_view = view
+        last_rendered_settings_sub = settings_sub
+        last_contacts_signature = contacts_render_signature()
+        last_log_signature = log_render_signature()
+        if view == "overview" then
+            local metrics = overview_collect_metrics()
+            last_overview_pressure_fill_w = metrics.pressure_fill_w
+        end
+        ui_needs_rebuild = false
+        return
+    end
+
+    update_header_ui()
+    if view == "overview" then
+        update_overview_ui()
+    elseif view == "contacts" then
+        update_contacts_ui()
+    elseif view == "log" then
+        update_log_ui()
+    end
+    update_footer_ui()
     ss.ui.activate("main")
     s:commit()
 end
