@@ -281,6 +281,7 @@ local settings_dropdown_open = {
     liquid_input = "false",
     liquid_output = "false",
 }
+local cached_settings_dropdowns = {}
 
 for _, medium in ipairs(SETTINGS_MEDIUMS_6) do
     settings_dropdown_selected["pump_liquid_" .. medium.key] = 0
@@ -695,6 +696,12 @@ local function contact_ship_names_str(contact_type_id)
     return CONTACT_SHIP_NAMES_BY_ID[contact_type_id] or "Unknown ship names"
 end
 
+local function device_list_safe()
+    local ok, devices = pcall(device_list)
+    if not ok or type(devices) ~= "table" then return {} end
+    return devices
+end
+
 local function get_trader_type_ids(trader)
     if type(trader.ids) == "table" and #trader.ids > 0 then
         return trader.ids
@@ -1096,7 +1103,6 @@ local function set_dish_power(power)
     safe_write(DISH, LT.Setting, clamp(power, MIN_POWER, MAX_POWER))
 end
 
--- Keep these global: earlier helper functions resolve read_mem/write_mem as globals.
 function read_mem(address)
     return mem_read(address) or 0
 end
@@ -1623,7 +1629,6 @@ local function controller_tick()
     process_requested_actions()
 
     if manual_target_signal_id ~= nil then
-        -- Consume flags immediately so we never loop back here.
         local slot       = manual_target_slot
         local target_sig = manual_target_signal_id
         manual_target_signal_id = nil
@@ -1636,14 +1641,12 @@ local function controller_tick()
             return
         end
 
-        -- Point dish to the last-known position and loop until it physically arrives.
         set_status("INTRGT")
         set_banner("Aligning dish to slot " .. tostring(slot) .. "...")
         log_action("Aligning dish to slot " .. tostring(slot) .. " H=" .. fmt(record.horizontal,1) .. " V=" .. fmt(record.vertical,1))
         safe_write(DISH, LT.BestContactFilter, -1)
         safe_write(DISH, LT.Horizontal, record.horizontal)
         safe_write(DISH, LT.Vertical,   record.vertical)
-        -- Wait until the dish actual angles match the target within 0.5 degrees.
         local align_timeout = 0
         repeat
             yield_ticks(1)
@@ -1651,13 +1654,11 @@ local function controller_tick()
             local cur_h = safe_read(DISH, LT.Horizontal) or 0
             local cur_v = safe_read(DISH, LT.Vertical)   or 0
             local diff_h = math.abs(cur_h - record.horizontal)
-            -- Horizontal wraps at 360; take the shortest arc.
             if diff_h > 180 then diff_h = 360 - diff_h end
             local diff_v = math.abs(cur_v - record.vertical)
             if diff_h < 0.5 and diff_v < 0.5 then break end
-        until align_timeout >= 120   -- 120-tick safety cap (~2 game-minutes)
+        until align_timeout >= 120 
 
-        -- Run the full blocking interrogation sequence directly.
         interrogate_contact(slot, target_sig)
         safe_write(DISH, LT.BestContactFilter, -1)
         set_banner("Re-interrogation complete for slot " .. tostring(slot))
@@ -1707,8 +1708,6 @@ local function controller_tick()
             safe_write(DISH, LT.Horizontal, record.horizontal)
             safe_write(DISH, LT.Vertical,   record.vertical)
 
-            -- If the tracked contact is currently detected, refresh slot telemetry so
-            -- the saved H/V values can follow moving targets over time.
             local live_signal_id = safe_read(DISH, LT.SignalID) or -1
             local live_slot      = safe_read(DISH, LT.ContactSlotIndex) or -1
             if live_signal_id == record.signal_id and live_slot == active_track_slot then
@@ -1975,10 +1974,8 @@ function request_manual_interrogate_signal(signal_id, slot)
     manual_target_signal_id = signal_id
     manual_target_slot = slot
     manual_target_label = "none"
-    -- Do NOT set BestContactFilter to a signal_id; that field expects a type hash or -1.
     safe_write(DISH, LT.BestContactFilter, -1)
 
-    -- Immediately point the dish at the last-known position for this contact.
     local record = load_contact(slot)
     if record then
         safe_write(DISH, LT.Horizontal, record.horizontal)
@@ -2280,7 +2277,6 @@ function overview_render_regulator_panel(layout, metrics)
     end
 end
 
--- Overview
 function render_overview()
     local panel_w = math.floor((W - 28) / 2)
     overview_render_top_sections(panel_w)
@@ -2567,7 +2563,6 @@ function contacts_render_selected_panel()
     }))
 end
 
--- Contacts Tab
 function render_contacts()
     local contacts  = list_saved_contacts()
     local max_start = math.max(1, (#contacts - CONTACTS_PER_PAGE) + 1)
@@ -2582,7 +2577,7 @@ function render_contacts()
 
     render_actions(H - 44, true)
 end
--- Log
+
 function render_log()
     local total     = #event_log
     local max_start = math.max(1, (total - LOG_VIEW_ROWS) + 1)
@@ -2673,14 +2668,25 @@ function settings_selected_index_from_saved_hashes(candidates, mem_prefab, mem_n
     return -1, saved_prefab, saved_namehash
 end
 
-function settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, id_prefix, filter_key, state_key, label, mem_prefab, mem_namehash)
-    local options, candidates = settings_build_device_options(devices, filter_key)
-    local selected_index, saved_prefab, saved_namehash = settings_selected_index_from_saved_hashes(candidates, mem_prefab, mem_namehash)
-    if selected_index == -1 then
-        local saved_label = "Saved (" .. tostring(saved_prefab) .. "/" .. tostring(saved_namehash) .. ")"
-        options[#options + 1] = saved_label
-        candidates[#candidates + 1] = { prefab_hash = saved_prefab, name_hash = saved_namehash, display_name = saved_label }
-        selected_index = #candidates
+function settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, id_prefix, filter_key, state_key, label, mem_prefab, mem_namehash)
+    local cache = cached_settings_dropdowns[state_key]
+    local options, candidates, selected_index
+    if cache then
+        options = cache.opts
+        candidates = cache.cands
+        selected_index = cache.sel
+    else
+        local saved_prefab   = tonumber(read_mem(mem_prefab))   or 0
+        local saved_namehash = tonumber(read_mem(mem_namehash)) or 0
+        options = { "Select" }
+        candidates = {}
+        selected_index = 0
+        if saved_prefab ~= 0 and saved_namehash ~= 0 then
+            local saved_label = "Saved (" .. tostring(saved_prefab) .. "/" .. tostring(saved_namehash) .. ")"
+            options[#options + 1] = saved_label
+            candidates[#candidates + 1] = { prefab_hash = saved_prefab, name_hash = saved_namehash, display_name = saved_label }
+            selected_index = 1
+        end
     end
     settings_dropdown_selected[state_key] = selected_index
 
@@ -2701,13 +2707,29 @@ function settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, id_
             open = settings_dropdown_open[state_key],
         },
         on_toggle = function()
+            local devs = device_list_safe()
+            local opts, cands = settings_build_device_options(devs, filter_key)
+            local idx, sp, sn = settings_selected_index_from_saved_hashes(cands, mem_prefab, mem_namehash)
+            if idx == -1 then
+                local saved_label = "Saved (" .. tostring(sp) .. "/" .. tostring(sn) .. ")"
+                opts[#opts + 1] = saved_label
+                cands[#cands + 1] = { prefab_hash = sp, name_hash = sn, display_name = saved_label }
+                idx = #cands
+            end
+            cached_settings_dropdowns[state_key] = { opts = opts, cands = cands, sel = idx }
+            settings_dropdown_selected[state_key] = idx
             settings_dropdown_open[state_key] = settings_dropdown_open[state_key] == "true" and "false" or "true"
             mark_ui_dirty()
             dish_render(true)
         end,
         on_change = function(option_index)
-            settings_dropdown_selected[state_key] = tonumber(option_index) or 0
-            settings_write_selected_device(settings_dropdown_selected[state_key], candidates, mem_prefab, mem_namehash)
+            local sel = tonumber(option_index) or 0
+            settings_dropdown_selected[state_key] = sel
+            if cached_settings_dropdowns[state_key] then
+                cached_settings_dropdowns[state_key].sel = sel
+            end
+            local cands = cached_settings_dropdowns[state_key] and cached_settings_dropdowns[state_key].cands or {}
+            settings_write_selected_device(sel, cands, mem_prefab, mem_namehash)
             settings_dropdown_open[state_key] = "false"
             mark_ui_dirty()
             dish_render(true)
@@ -2727,23 +2749,23 @@ function settings_make_section_title(panel_x, panel_w, row_y, id, text)
     return row_y + 20
 end
 
-function settings_render_devices_tab(panel_x, panel_w, row_y, row_h, devices)
+function settings_render_devices_tab(panel_x, panel_w, row_y, row_h)
     row_y = settings_make_section_title(panel_x, panel_w, row_y, "stitle_main", "Dish and I/O Devices")
-    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_dish", "dish", "dish", "Dish", MEM_PREFAB_DISH, MEM_NAMEHASH_DISH)
-    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_gas_input", "gas_input", "gas_input", "Gas Input", MEM_PREFAB_GAS_INPUT, MEM_NAMEHASH_GAS_INPUT)
-    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_gas_output", "gas_output", "gas_output", "Gas Output", MEM_PREFAB_GAS_OUTPUT, MEM_NAMEHASH_GAS_OUTPUT)
-    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_liquid_input", "liquid_input", "liquid_input", "Liquid Input", MEM_PREFAB_LIQUID_INPUT, MEM_NAMEHASH_LIQUID_INPUT)
-    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_liquid_output", "liquid_output", "liquid_output", "Liquid Output", MEM_PREFAB_LIQUID_OUTPUT, MEM_NAMEHASH_LIQUID_OUTPUT)
+    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_dish", "dish", "dish", "Dish", MEM_PREFAB_DISH, MEM_NAMEHASH_DISH)
+    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_gas_input", "gas_input", "gas_input", "Gas Input", MEM_PREFAB_GAS_INPUT, MEM_NAMEHASH_GAS_INPUT)
+    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_gas_output", "gas_output", "gas_output", "Gas Output", MEM_PREFAB_GAS_OUTPUT, MEM_NAMEHASH_GAS_OUTPUT)
+    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_liquid_input", "liquid_input", "liquid_input", "Liquid Input", MEM_PREFAB_LIQUID_INPUT, MEM_NAMEHASH_LIQUID_INPUT)
+    row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_liquid_output", "liquid_output", "liquid_output", "Liquid Output", MEM_PREFAB_LIQUID_OUTPUT, MEM_NAMEHASH_LIQUID_OUTPUT)
     return row_y
 end
 
-function settings_render_medium_tab(panel_x, panel_w, row_y, row_h, devices, title_id, title_text, mediums, state_prefix, filter_key, base_address)
+function settings_render_medium_tab(panel_x, panel_w, row_y, row_h, title_id, title_text, mediums, state_prefix, filter_key, base_address)
     row_y = settings_make_section_title(panel_x, panel_w, row_y, title_id, title_text)
     for index, medium in ipairs(mediums) do
         if medium.key ~= "vol" then
             local state_key = state_prefix .. medium.key
             local mem_prefab, mem_namehash = medium_mem_pair(base_address, index)
-            row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, devices, "cfg_" .. state_key, filter_key, state_key, medium.label, mem_prefab, mem_namehash)
+            row_y = settings_make_dropdown_row(panel_x, panel_w, row_y, row_h, "cfg_" .. state_key, filter_key, state_key, medium.label, mem_prefab, mem_namehash)
         end
     end
     return row_y
@@ -2812,13 +2834,11 @@ function settings_render_global_tab(panel_x, panel_w, row_y, row_h, gas_pressure
     return row_y
 end
 
--- Settings
+
 function render_settings()
-    local devices = type(device_list) == "function" and (device_list() or {}) or {}
     local gas_pressure_value = gas_pressure_setting_value()
     local volume_percent_value = volume_percent_setting_value()
 
-    -- Sub-tab bar (below the main tabs, above content)
     local sub_tabs = {
         { key = "main",         label = "Devices" },
         { key = "pump_liquid",  label = "Pump Liq" },
@@ -2845,7 +2865,6 @@ function render_settings()
         })
     end
 
-    -- Content area starts below sub-tab bar
     local content_y = 102
     local content_h = H - content_y - 24
     local panel_x = 8
@@ -2858,31 +2877,30 @@ function render_settings()
         style = { bg = C.panel_alt }
     })
 
-    -- Shared helpers (render directly onto s, no scrollview)
     local row_y = content_y + 10
     local row_h = 22
 
-    -- ---- SUB: DEVICES (Dish + gas/liquid I/O) ----
+
     if settings_sub == "main" then
-        row_y = settings_render_devices_tab(panel_x, panel_w, row_y, row_h, devices)
+        row_y = settings_render_devices_tab(panel_x, panel_w, row_y, row_h)
 
-    -- ---- SUB: PUMP LIQUID ----
+
     elseif settings_sub == "pump_liquid" then
-        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, devices, "stitle_pump_liquid", "Pump Liquid (per medium)", SETTINGS_MEDIUMS_6, "pump_liquid_", "pump_liquid", MEM_BASE_PUMP_LIQUID)
+        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, "stitle_pump_liquid", "Pump Liquid (per medium)", SETTINGS_MEDIUMS_6, "pump_liquid_", "pump_liquid", MEM_BASE_PUMP_LIQUID)
 
-    -- ---- SUB: VOLUME REGULATOR ----
+
     elseif settings_sub == "vol_reg" then
-        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, devices, "stitle_vol_reg", "Volume Regulator (per medium)", SETTINGS_MEDIUMS_6, "volume_regulator_", "volume_regulator", MEM_BASE_VOLUME_REGULATOR)
+        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, "stitle_vol_reg", "Volume Regulator (per medium)", SETTINGS_MEDIUMS_6, "volume_regulator_", "volume_regulator", MEM_BASE_VOLUME_REGULATOR)
 
-    -- ---- SUB: PUMP GAS ----
+
     elseif settings_sub == "pump_gas" then
-        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, devices, "stitle_pump_gas", "Pump Gas (per medium)", SETTINGS_MEDIUMS_7, "pump_gas_", "pump_gas", MEM_BASE_PUMP_GAS)
+        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, "stitle_pump_gas", "Pump Gas (per medium)", SETTINGS_MEDIUMS_7, "pump_gas_", "pump_gas", MEM_BASE_PUMP_GAS)
 
-    -- ---- SUB: PRESSURE REGULATOR ----
+
     elseif settings_sub == "pres_reg" then
-        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, devices, "stitle_pres_reg", "Pressure Regulator (per medium)", SETTINGS_MEDIUMS_7, "pressure_regulator_", "pressure_regulator", MEM_BASE_PRESSURE_REGULATOR)
+        row_y = settings_render_medium_tab(panel_x, panel_w, row_y, row_h, "stitle_pres_reg", "Pressure Regulator (per medium)", SETTINGS_MEDIUMS_7, "pressure_regulator_", "pressure_regulator", MEM_BASE_PRESSURE_REGULATOR)
 
-    -- ---- SUB: GLOBAL REGULATOR SETTINGS ----
+
     elseif settings_sub == "global" then
         row_y = settings_render_global_tab(panel_x, panel_w, row_y, row_h, gas_pressure_value, volume_percent_value)
     end
@@ -2960,9 +2978,9 @@ local function set_overview_adjust_pair_state(id_prefix, label, group_name)
     set_ui_style(id_prefix .. "_plus", { bg = plus_color, text = "#FFFFFF", font_size = 8, gradient = "#222020", gradient_dir = "vertical" })
 end
 
-local function update_overview_ui()
+local function update_overview_ui(metrics)
     local signal_strength = ui_snapshot.signal_strength
-    local metrics = overview_collect_metrics()
+    metrics = metrics or overview_collect_metrics()
 
     if metrics.pressure_fill_w ~= last_overview_pressure_fill_w then
         mark_ui_dirty()
@@ -3125,6 +3143,7 @@ end
 -- ==================== MAIN RENDER FUNCTION ====================
 dish_render = function(force_rebuild)
     refresh_snapshot()
+    local precomputed_metrics = nil
 
     local needs_rebuild = force_rebuild == true or ui_needs_rebuild or last_rendered_view ~= view
     if not needs_rebuild and view == "settings" and last_rendered_settings_sub ~= settings_sub then
@@ -3137,8 +3156,8 @@ dish_render = function(force_rebuild)
         local signature = log_render_signature()
         needs_rebuild = signature ~= last_log_signature
     elseif not needs_rebuild and view == "overview" then
-        local metrics = overview_collect_metrics()
-        needs_rebuild = metrics.pressure_fill_w ~= last_overview_pressure_fill_w
+        precomputed_metrics = overview_collect_metrics()
+        needs_rebuild = precomputed_metrics.pressure_fill_w ~= last_overview_pressure_fill_w
     end
 
     if needs_rebuild then
@@ -3183,7 +3202,7 @@ dish_render = function(force_rebuild)
 
     update_header_ui()
     if view == "overview" then
-        update_overview_ui()
+        update_overview_ui(precomputed_metrics)
     elseif view == "contacts" then
         update_contacts_ui()
     elseif view == "log" then
@@ -3211,6 +3230,47 @@ end
 
 -- ==================== STARTUP ====================
 migrate_legacy_medium_layout_if_needed()
+
+do
+    local boot_devices = device_list_safe()
+    local function try_prepopulate_dropdown(state_key, mem_prefab_addr, mem_namehash_addr)
+        local saved_prefab = tonumber(read_mem(mem_prefab_addr))   or 0
+        local saved_hash   = tonumber(read_mem(mem_namehash_addr)) or 0
+        if saved_prefab == 0 or saved_hash == 0 then return end
+        for _, dev in ipairs(boot_devices) do
+            if (tonumber(dev and dev.prefab_hash) or 0) == saved_prefab and
+               (tonumber(dev and dev.name_hash)   or 0) == saved_hash then
+                local label = tostring(dev.display_name or ""):gsub("|", "/")
+                cached_settings_dropdowns[state_key] = { opts = { "Select", label }, cands = { dev }, sel = 1 }
+                return
+            end
+        end
+        local saved_label = "Saved (" .. tostring(saved_prefab) .. "/" .. tostring(saved_hash) .. ")"
+        cached_settings_dropdowns[state_key] = {
+            opts  = { "Select", saved_label },
+            cands = { { prefab_hash = saved_prefab, name_hash = saved_hash, display_name = saved_label } },
+            sel   = 1,
+        }
+    end
+    try_prepopulate_dropdown("dish",          MEM_PREFAB_DISH,          MEM_NAMEHASH_DISH)
+    try_prepopulate_dropdown("gas_input",     MEM_PREFAB_GAS_INPUT,     MEM_NAMEHASH_GAS_INPUT)
+    try_prepopulate_dropdown("gas_output",    MEM_PREFAB_GAS_OUTPUT,    MEM_NAMEHASH_GAS_OUTPUT)
+    try_prepopulate_dropdown("liquid_input",  MEM_PREFAB_LIQUID_INPUT,  MEM_NAMEHASH_LIQUID_INPUT)
+    try_prepopulate_dropdown("liquid_output", MEM_PREFAB_LIQUID_OUTPUT, MEM_NAMEHASH_LIQUID_OUTPUT)
+    for index, medium in ipairs(SETTINGS_MEDIUMS_6) do
+        local mp1, mn1 = medium_mem_pair(MEM_BASE_PUMP_LIQUID,      index)
+        local mp2, mn2 = medium_mem_pair(MEM_BASE_VOLUME_REGULATOR, index)
+        try_prepopulate_dropdown("pump_liquid_"      .. medium.key, mp1, mn1)
+        try_prepopulate_dropdown("volume_regulator_" .. medium.key, mp2, mn2)
+    end
+    for index, medium in ipairs(SETTINGS_MEDIUMS_7) do
+        local mp1, mn1 = medium_mem_pair(MEM_BASE_PUMP_GAS,           index)
+        local mp2, mn2 = medium_mem_pair(MEM_BASE_PRESSURE_REGULATOR, index)
+        try_prepopulate_dropdown("pump_gas_"           .. medium.key, mp1, mn1)
+        try_prepopulate_dropdown("pressure_regulator_" .. medium.key, mp2, mn2)
+    end
+end
+
 dish_render()
 log_action("TTAC started")
 
